@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>DGX Spark — AI Data Center Digital Twin Viewer</title>
+  <style>
+    body { margin: 0; overflow: hidden; background: #0d1117; color: #e6edf3; font-family: system-ui, sans-serif; }
+    #hud {
+      position: absolute; top: 16px; left: 16px; width: 320px;
+      background: rgba(22, 27, 34, 0.92); border: 1px solid #30363d;
+      border-radius: 10px; padding: 16px; box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+    }
+    h2 { margin: 0 0 8px; font-size: 16px; color: #58a6ff; }
+    .row { display: flex; justify-content: space-between; margin: 6px 0; font-size: 13px; }
+    input[type=range] { width: 100%; margin: 10px 0; accent-color: #58a6ff; }
+    .badge { padding: 2px 8px; border-radius: 12px; font-weight: 600; font-size: 11px; }
+  </style>
+</head>
+<body>
+  <div id="hud">
+    <h2>AI Data Center Digital Twin</h2>
+    <div style="font-size:12px; color:#8b949e; margin-bottom:10px;">Stage: main_stage.usda (2 Aisles × 4 Racks)</div>
+    <label for="hourSlider" style="font-size:13px;">Simulation Time: <strong id="hourLabel">15:00</strong></label>
+    <input id="hourSlider" type="range" min="0" max="24" value="15" step="1" />
+    <div class="row"><span>Total Cluster Power:</span><strong id="totalKw">-- kW</strong></div>
+    <div class="row"><span>Peak Outlet Temp:</span><strong id="peakTemp">-- °C</strong></div>
+    <div class="row"><span>CRAC Fan Speed:</span><strong id="fanRpm">-- RPM</strong></div>
+    <div class="row"><span>Hotspot Rack (A1-R03):</span><span id="hotspotBadge" class="badge">--</span></div>
+    <div style="font-size:11px; color:#8b949e; margin-top:10px;">Drag: Orbit • Scroll: Zoom • Right-Drag: Pan</div>
+  </div>
+
+  <script type="importmap">
+    { "imports": { "three": "https://unpkg.com/three@0.169.0/build/three.module.js",
+                   "three/addons/": "https://unpkg.com/three@0.169.0/examples/jsm/" } }
+  </script>
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0d1117);
+    const camera = new THREE.PerspectiveCamera(48, innerWidth / innerHeight, 0.1, 100);
+    camera.position.set(11, 7, 10);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(innerWidth, innerHeight);
+    document.body.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.target.set(2.1, 1.0, 2.0);
+    controls.update();
+
+    scene.add(new THREE.AmbientLight(0xffffff, 0.7));
+    const dirLight = new THREE.DirectionalLight(0xffffff, 1.4);
+    dirLight.position.set(10, 18, 12);
+    scene.add(dirLight);
+
+    // Raised Floor
+    const floor = new THREE.Mesh(
+      new THREE.BoxGeometry(12, 0.3, 10),
+      new THREE.MeshStandardMaterial({ color: 0x262c36, roughness: 0.6 })
+    );
+    floor.position.set(2.1, -0.15, 2.0);
+    scene.add(floor);
+
+    const racks = [];
+    const impellers = [];
+
+    for (let aisle = 0; aisle < 2; aisle++) {
+      const ax = aisle * 4.2;
+      // Cold Aisle Canopy
+      const canopy = new THREE.Mesh(
+        new THREE.BoxGeometry(1.2, 0.05, 5.4),
+        new THREE.MeshStandardMaterial({ color: 0x1f6feb, transparent: true, opacity: 0.35 })
+      );
+      canopy.position.set(ax + 0.9, 2.15, 2.0);
+      scene.add(canopy);
+
+      // CRAC Cooling Unit & Blower Impeller
+      const crac = new THREE.Mesh(
+        new THREE.BoxGeometry(1.6, 2.3, 0.9),
+        new THREE.MeshStandardMaterial({ color: 0x161b22, metalness: 0.6, roughness: 0.3 })
+      );
+      crac.position.set(ax + 0.9, 1.15, -1.6);
+      scene.add(crac);
+
+      const impeller = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.32, 0.32, 0.12, 16),
+        new THREE.MeshStandardMaterial({ color: 0x58a6ff, metalness: 0.8 })
+      );
+      impeller.position.set(ax + 0.9, 2.38, -1.6);
+      scene.add(impeller);
+      impellers.push(impeller);
+
+      for (let r = 0; r < 4; r++) {
+        const rz = r * 1.35;
+        const cabinet = new THREE.Mesh(
+          new THREE.BoxGeometry(0.8, 2.1, 1.2),
+          new THREE.MeshStandardMaterial({ color: 0x14181f, metalness: 0.7, roughness: 0.35 })
+        );
+        cabinet.position.set(ax, 1.05, rz);
+        scene.add(cabinet);
+
+        // 4x DGX Compute Nodes
+        for (let n = 0; n < 4; n++) {
+          const node = new THREE.Mesh(
+            new THREE.BoxGeometry(0.83, 0.28, 1.05),
+            new THREE.MeshStandardMaterial({ color: 0xc9a227, metalness: 0.85, roughness: 0.25 })
+          );
+          node.position.set(ax + 0.02, 0.45 + n * 0.42, rz);
+          scene.add(node);
+        }
+
+        // Status Beacon Sphere
+        const beaconMat = new THREE.MeshStandardMaterial({ color: 0x1ae64d, emissive: 0x1ae64d, emissiveIntensity: 0.8 });
+        const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.09, 16, 16), beaconMat);
+        beacon.position.set(ax, 2.22, rz);
+        scene.add(beacon);
+
+        racks.push({ aisle, r, beaconMat });
+      }
+    }
+
+    let fanSpeed = 0.08;
+    function updateTelemetry(hr) {
+      document.getElementById('hourLabel').textContent = `${String(hr).padStart(2, '0')}:00`;
+      const diurnal = 0.65 + 0.35 * Math.sin((hr - 6) * Math.PI / 12.0);
+      let totalKw = 0, peakTemp = 0, hotspotStatus = 'NOMINAL';
+
+      racks.forEach(({ aisle, r, beaconMat }) => {
+        const hotspotOffset = (aisle === 1 && r === 3) ? 6.5 : (r * 0.8);
+        const kw = 14.0 + 26.0 * diurnal + hotspotOffset * 0.9;
+        const inlet = 19.5 + 4.5 * diurnal + hotspotOffset * 0.7;
+        const outlet = inlet + kw * 0.32;
+        totalKw += kw;
+        peakTemp = Math.max(peakTemp, outlet);
+
+        let hex = 0x1ae64d;
+        if (outlet >= 39.0) { hex = 0xff1a1a; if (aisle === 1 && r === 3) hotspotStatus = 'CRITICAL_HOTSPOT'; }
+        else if (outlet >= 33.0) { hex = 0xff8c1a; if (aisle === 1 && r === 3) hotspotStatus = 'HIGH_LOAD'; }
+        beaconMat.color.setHex(hex);
+        beaconMat.emissive.setHex(hex);
+      });
+
+      const degSec = 240.0 + Math.max(0, peakTemp - 28.0) * 45.0;
+      fanSpeed = degSec * 0.0003;
+      document.getElementById('totalKw').textContent = `${totalKw.toFixed(1)} kW`;
+      document.getElementById('peakTemp').textContent = `${peakTemp.toFixed(1)} °C`;
+      document.getElementById('fanRpm').textContent = `${Math.round((degSec / 360) * 60)} RPM`;
+
+      const badge = document.getElementById('hotspotBadge');
+      badge.textContent = hotspotStatus;
+      badge.style.background = hotspotStatus === 'CRITICAL_HOTSPOT' ? '#da3633' : (hotspotStatus === 'HIGH_LOAD' ? '#d29922' : '#238636');
+    }
+
+    const slider = document.getElementById('hourSlider');
+    slider.addEventListener('input', (e) => updateTelemetry(Number(e.target.value)));
+    updateTelemetry(15);
+
+    window.addEventListener('resize', () => {
+      camera.aspect = innerWidth / innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(innerWidth, innerHeight);
+    });
+
+    function animate() {
+      requestAnimationFrame(animate);
+      impellers.forEach(imp => imp.rotation.y += fanSpeed);
+      renderer.render(scene, camera);
+    }
+    animate();
+  </script>
+</body>
+</html>
